@@ -1,0 +1,63 @@
+name: Desktop checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: Windows/go.sum
+      - name: Build resources and test
+        run: |
+          go install github.com/akavel/rsrc@v0.10.2
+          if ($LASTEXITCODE) { throw 'rsrc install failed' }
+          rsrc -arch amd64 -manifest app.manifest -ico AppIcon.ico -o icon_windows_amd64.syso
+          if ($LASTEXITCODE) { throw 'resources failed' }
+          go vet ./...
+          if ($LASTEXITCODE) { throw 'vet failed' }
+          go test -v ./...
+          if ($LASTEXITCODE) { throw 'tests failed' }
+          go build -trimpath -ldflags="-s -w -H=windowsgui" -o TongTing.exe .
+      - name: Check idle process and single instance
+        run: |
+          $app = Start-Process -FilePath .\TongTing.exe -ArgumentList '--tray' -PassThru
+          try {
+            Start-Sleep -Seconds 3
+            if ($app.HasExited) { throw 'Unexpected exit during startup' }
+            $other = Start-Process -FilePath .\TongTing.exe -ArgumentList '--tray' -PassThru
+            if (-not $other.WaitForExit(8000) -or $other.ExitCode -ne 0) { throw 'Single instance check failed' }
+            $app.Refresh()
+            $cpu = $app.TotalProcessorTime
+            Start-Sleep -Seconds 8
+            $app.Refresh()
+            if ($app.HasExited) { throw 'Unexpected exit while idle' }
+            Write-Output "Working set in bytes $($app.WorkingSet64), private bytes $($app.PrivateMemorySize64), CPU ms over 8 seconds $(($app.TotalProcessorTime-$cpu).TotalMilliseconds)"
+          } finally {
+            if (-not $app.HasExited) { $app.Kill() }
+          }
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and run offline audio tests
+        run: |
+          swiftc -target "$(uname -m)-apple-macosx13.0" -O Mac/{Audio,App,Routes,RouteView}.swift -o "$RUNNER_TEMP/TongTing"
+          swiftc -O Mac/{Audio,Routes,AudioTests}.swift -o "$RUNNER_TEMP/AudioTests"
+          "$RUNNER_TEMP/AudioTests"
+          plutil -lint Mac/Info.plist

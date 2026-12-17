@@ -1,4 +1,6 @@
+import Combine
 import CoreAudio
+import ServiceManagement
 import SwiftUI
 
 final class Session: ObservableObject {
@@ -238,31 +240,131 @@ struct Panel: View {
     }.buttonStyle(.plain).help(d.name)
   }
 }
-final class Delegate: NSObject, NSApplicationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
   let session = Session()
-  var window: NSWindow!
+  private var window: NSWindow?
+  private var status: NSStatusItem?
+  private var monitor: Timer?
+  private var observer: AnyCancellable?
+  private var initialized = false
+  private let login = SMAppService.mainApp
+
   func applicationDidFinishLaunching(_ notification: Notification) {
-    session.launch()
+    let icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    status = icon
     let menu = NSMenu()
-    let item = menu.addItem(withTitle: "同听", action: nil, keyEquivalent: "")
-    item.submenu = NSMenu()
-    item.submenu?.addItem(
-      withTitle: "退出同听", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    NSApp.mainMenu = menu
-    window = NSWindow(contentViewController: NSHostingController(rootView: Panel(model: session)))
-    window.title = "同听"
-    window.styleMask = [.titled, .closable, .miniaturizable]
-    window.isReleasedWhenClosed = false
-    window.center()
-    window.makeKeyAndOrderFront(nil)
-    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-      self?.session.refresh()
+    menu.delegate = self
+    icon.menu = menu
+    observer = session.$group.combineLatest(session.routes.$active)
+      .map { $0 != nil || $1 }.removeDuplicates()
+      .sink { [weak self] busy in self?.watch(busy) }
+    let launchedAtLogin =
+      NSAppleEventManager.shared().currentAppleEvent?
+      .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+      == keyAELaunchedAsLogInItem
+    if !launchedAtLogin && login.status != .enabled { openPanel() }
+  }
+
+  private func watch(_ busy: Bool) {
+    let symbol = busy ? "waveform.circle.fill" : "headphones"
+    status?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "同听")
+    status?.button?.toolTip = busy ? "同听 · 正在传送声音" : "同听"
+    monitor?.invalidate()
+    monitor = nil
+    if busy {
+      let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.session.refresh() }
+      timer.tolerance = 0.4
+      RunLoop.main.add(timer, forMode: .common)
+      monitor = timer
     }
   }
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-  func applicationWillTerminate(_ notification: Notification) {
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    menu.removeAllItems()
+    func add(_ title: String, _ action: Selector) -> NSMenuItem {
+      let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+      item.target = self
+      return item
+    }
+    _ = add("打开同听", #selector(openPanel))
+    if session.running || session.routes.active {
+      _ = add(session.running ? "停止同听" : "停止分流", #selector(endAudio))
+    } else {
+      _ = add("应用分流", #selector(openRoutes))
+    }
+    menu.addItem(.separator())
+    let toggle = add("登录时启动", #selector(toggleLogin))
+    toggle.state =
+      login.status == .enabled ? .on : login.status == .requiresApproval ? .mixed : .off
+    if login.status == .requiresApproval {
+      _ = add("前往系统设置批准登录项", #selector(loginSettings))
+    }
+    _ = add("系统声音设置", #selector(soundSettings))
+    menu.addItem(.separator())
+    _ = add("退出同听", #selector(quit)).keyEquivalent = "q"
+  }
+  @objc private func toggleLogin() {
+    do {
+      switch login.status {
+      case .enabled, .requiresApproval: try login.unregister()
+      default:
+        try login.register()
+        if login.status == .requiresApproval { loginSettings() }
+      }
+    } catch {
+      let alert = NSAlert()
+      alert.messageText = "无法修改登录项"
+      alert.informativeText = "请先把同听移到“应用程序”文件夹，再在系统设置中检查登录项。\n" + error.localizedDescription
+      alert.runModal()
+    }
+  }
+  @objc private func loginSettings() { SMAppService.openSystemSettingsLoginItems() }
+  @objc private func soundSettings() {
+    if let u = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") {
+      NSWorkspace.shared.open(u)
+    }
+  }
+  @objc private func openRoutes() {
+    session.split = true
+    openPanel()
+  }
+  @objc private func openPanel() {
+    if !initialized {
+      session.launch()
+      initialized = true
+    } else {
+      session.refresh()
+    }
+    if session.split && !session.routes.active { session.routes.refresh(session.devices) }
+    if window == nil {
+      let w = NSWindow(contentViewController: NSHostingController(rootView: Panel(model: session)))
+      w.title = "同听"
+      w.styleMask = [.titled, .closable, .miniaturizable]
+      w.isReleasedWhenClosed = false
+      w.delegate = self
+      w.center()
+      window = w
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    window?.makeKeyAndOrderFront(nil)
+  }
+  func windowWillClose(_ notification: Notification) { window = nil }
+  @objc private func endAudio() {
     session.routes.stop()
     session.stop()
+    if session.running { openPanel() }
+  }
+  @objc private func quit() { NSApp.terminate(nil) }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    openPanel()
+    return true
+  }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationWillTerminate(_ notification: Notification) {
+    monitor?.invalidate()
+    session.routes.stop()
+    session.stop()
+    if let status { NSStatusBar.system.removeStatusItem(status) }
   }
 }
 #if !PREVIEW

@@ -27,7 +27,7 @@ for size,part in zip(sizes,parts):
 pathlib.Path('build/AppIcon.ico').write_bytes(header+b''.join(parts))
 PY
 cd Windows
-"$(go env GOPATH)/bin/rsrc" -arch amd64 -ico ../build/AppIcon.ico -o icon_windows_amd64.syso
+"$(go env GOPATH)/bin/rsrc" -arch amd64 -manifest app.manifest -ico ../build/AppIcon.ico -o icon_windows_amd64.syso
 go test ./...
 export GOARCH=amd64 GOOS=windows CGO_ENABLED=0
 go vet ./...

@@ -148,6 +148,7 @@ func action() {
 	ready = make(chan struct{})
 	done = make(chan error, 1)
 	note = ""
+	invoke(user, "SetTimer", hwnd, 1, 180, 0)
 	go func() { done <- mirror(out, stop, ready) }()
 	redraw()
 }
@@ -155,12 +156,19 @@ func update() {
 	select {
 	case <-ready:
 		active = true
+		if trayVisible {
+			notify(1)
+		}
 		ready = nil
 		redraw()
 	case err := <-done:
 		done = nil
 		ready = nil
 		active = false
+		invoke(user, "KillTimer", hwnd, 1)
+		if trayVisible {
+			notify(1)
+		}
 		stopping = false
 		refresh()
 		if err != nil {
@@ -319,7 +327,36 @@ func page(delta int) {
 	}
 }
 func wnd(h, m, w, l uintptr) uintptr {
+	if taskbarCreated != 0 && m == taskbarCreated && hwnd != 0 {
+		installTray()
+		if !trayVisible {
+			invoke(user, "ShowWindow", hwnd, 5)
+		}
+		return 0
+	}
 	switch m {
+	case trayEvent:
+		switch l {
+		case 0x202:
+			showPanel()
+		case 0x205:
+			trayMenu()
+		}
+		return 0
+	case reopen:
+		showPanel()
+		return 0
+	case 0x10:
+		if trayVisible {
+			invoke(user, "ShowWindow", h, 0)
+			return 0
+		}
+	case 0x112:
+		if w&0xfff0 == 0xf020 && trayVisible {
+			invoke(user, "ShowWindow", h, 0)
+			return 0
+		}
+
 	case 0x0f:
 		if hwnd != 0 {
 			draw()
@@ -417,6 +454,10 @@ func wnd(h, m, w, l uintptr) uintptr {
 		}
 		return 0
 	case 2:
+		if trayVisible {
+			notify(2)
+			trayVisible = false
+		}
 		if done != nil {
 			if !stopping {
 				close(stop)
@@ -432,7 +473,12 @@ func main() {
 	runtime.LockOSThread()
 	mutex, err := windows.CreateMutex(nil, false, str("Local\\TongTing.Output.v1"))
 	if err == windows.ERROR_ALREADY_EXISTS {
-		invoke(user, "MessageBoxW", 0, uintptr(unsafe.Pointer(str("同听已在运行。"))), uintptr(unsafe.Pointer(str("同听"))), 0)
+		if !trayStart() {
+			other := invoke(user, "FindWindowW", uintptr(unsafe.Pointer(str("TongTingAudio"))), 0)
+			if other != 0 {
+				invoke(user, "PostMessageW", other, reopen, 0, 0)
+			}
+		}
 		return
 	}
 	if mutex != 0 {
@@ -455,9 +501,16 @@ func main() {
 		panic(err)
 	}
 	defer windows.CoUninitialize()
-	refresh()
+	if !trayStart() {
+		refresh()
+	}
 	instance := invoke(kernel, "GetModuleHandleW", 0)
-	cls := class{proc: syscall.NewCallback(wnd), instance: instance, icon: invoke(user, "LoadIconW", instance, 1), cursor: invoke(user, "LoadCursorW", 0, 32512), name: str("TongTingAudio")}
+	appIcon = invoke(user, "LoadIconW", instance, 2)
+	if appIcon == 0 {
+		appIcon = invoke(user, "LoadIconW", 0, 32512)
+	}
+	taskbarCreated = invoke(user, "RegisterWindowMessageW", uintptr(unsafe.Pointer(str("TaskbarCreated"))))
+	cls := class{proc: syscall.NewCallback(wnd), instance: instance, icon: appIcon, cursor: invoke(user, "LoadCursorW", 0, 32512), name: str("TongTingAudio")}
 	if invoke(user, "RegisterClassW", uintptr(unsafe.Pointer(&cls))) == 0 {
 		panic("注册窗口失败")
 	}
@@ -465,14 +518,19 @@ func main() {
 	rc := rect{0, 0, int32(px(W)), int32(px(H))}
 	invoke(user, "AdjustWindowRect", uintptr(unsafe.Pointer(&rc)), style, 0)
 	width, height := uintptr(rc.right-rc.left), uintptr(rc.bottom-rc.top)
-	x := uintptr(int(work.left) + max(0, (int(work.right-work.left)-int(width))/2))
-	y := uintptr(int(work.top) + max(0, (int(work.bottom-work.top)-int(height))/2))
+	x := uintptr(int(work.left) + max(0, int(work.right-work.left)-int(width)-int(px(12))))
+	y := uintptr(int(work.top) + max(0, int(work.bottom-work.top)-int(height)-int(px(12))))
 	hwnd = invoke(user, "CreateWindowExW", 0, uintptr(unsafe.Pointer(cls.name)), uintptr(unsafe.Pointer(str("同听"))), style, x, y, width, height, 0, 0, instance, 0)
 	if hwnd == 0 {
 		panic("创建窗口失败")
 	}
-	invoke(user, "SetTimer", hwnd, 1, 150, 0)
-	invoke(user, "ShowWindow", hwnd, 5)
+	installTray()
+	if !trayStart() || !trayVisible {
+		if trayStart() {
+			refresh()
+		}
+		invoke(user, "ShowWindow", hwnd, 5)
+	}
 	var msg message
 	for int32(invoke(user, "GetMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0, 0)) > 0 {
 		invoke(user, "TranslateMessage", uintptr(unsafe.Pointer(&msg)))
