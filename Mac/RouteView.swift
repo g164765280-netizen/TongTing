@@ -59,67 +59,79 @@ struct RouteView: View {
   var rows: some View {
     VStack(spacing: 10) {
       ForEach(routes.apps) { app in
-        let plan = Binding<Plan>(
-          get: { routes.plans[app.id] ?? Plan() }, set: { routes.plans[app.id] = $0 })
-        let enabled = !plan.wrappedValue.output.isEmpty
-        let device = session.devices.first { $0.id == plan.wrappedValue.output }
-        VStack(spacing: 9) {
-          HStack {
-            Image(systemName: "waveform").foregroundColor(enabled ? teal : muted)
-            Text(app.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(app.name)
-            Spacer()
-            Text("PID \(String(app.pid))").foregroundColor(muted).font(.system(size: 11))
-          }
-          HStack(spacing: 12) {
-            Button {
-              let items =
-                ["保持原输出"] + session.devices.map { "\($0.name) · \($0.info)" }
-              let ids = [""] + session.devices.map(\.id)
-              if let n = Choices.shared.pick(
-                items, selected: ids.firstIndex(of: plan.wrappedValue.output))
-              {
-                plan.output.wrappedValue = ids[n]
-              }
-            } label: {
-              menuTitle(device?.name ?? "保持原输出", "headphones")
-            }.buttonStyle(.plain)
-            Button {
-              if let n = Choices.shared.pick(
-                Mix.allCases.map(\.rawValue),
-                selected: Mix.allCases.firstIndex(of: plan.wrappedValue.mix))
-              {
-                plan.mix.wrappedValue = Mix.allCases[n]
-              }
-            } label: {
-              menuTitle(plan.wrappedValue.mix.rawValue, "speaker.wave.2")
-            }.buttonStyle(.plain).frame(width: 140).disabled(!enabled)
-          }
-          HStack {
-            Text("音量").font(.system(size: 12))
-            GeometryReader { geo in
-              let width = max(1, geo.size.width - 16)
-              ZStack(alignment: .leading) {
-                Capsule().fill(muted.opacity(0.2)).frame(height: 5)
-                Capsule().fill(teal).frame(width: 8 + width * plan.wrappedValue.gain, height: 5)
-                Circle().fill(.white).overlay(Circle().stroke(teal, lineWidth: 1.5)).frame(
-                  width: 16, height: 16
-                ).offset(x: width * plan.wrappedValue.gain)
-              }.frame(height: 22).contentShape(Rectangle()).gesture(
-                DragGesture(minimumDistance: 0).onChanged { g in
-                  if enabled && !routes.active {
-                    plan.gain.wrappedValue = min(
-                      1, max(0, ((g.location.x - 8) / width * 100).rounded() / 100))
-                  }
-                })
-            }.frame(height: 22).opacity(enabled ? 1 : 0.4)
-            Text("\(Int((plan.wrappedValue.gain*100).rounded()))%").font(.system(size: 12)).frame(
-              width: 38, alignment: .trailing)
-          }.foregroundColor(muted)
-        }.padding(.horizontal, 16).frame(height: 120)
-          .background(enabled ? pale : .white, in: RoundedRectangle(cornerRadius: 14))
-          .overlay(RoundedRectangle(cornerRadius: 14).stroke(enabled ? teal : ink.opacity(0.1)))
+        routeRow(app)
       }
     }.padding(1).disabled(routes.active)
+  }
+  func routeRow(_ app: Source) -> some View {
+    let plan = Binding<Plan>(
+      get: { routes.plans[app.id] ?? Plan() }, set: { routes.plans[app.id] = $0 })
+    let enabled = !plan.wrappedValue.output.isEmpty
+    let device = session.devices.first { $0.id == plan.wrappedValue.output }
+    return VStack(spacing: 9) {
+      HStack {
+        Image(systemName: "waveform").foregroundColor(enabled ? teal : muted)
+        Text(app.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(app.name)
+        Spacer()
+        Text("PID \(String(app.pid))").foregroundColor(muted).font(.system(size: 11))
+      }
+      selectors(plan, device: device, enabled: enabled)
+      volume(plan, enabled: enabled)
+    }.padding(.horizontal, 16).frame(height: 120)
+      .background(enabled ? pale : .white, in: RoundedRectangle(cornerRadius: 14))
+      .overlay(RoundedRectangle(cornerRadius: 14).stroke(enabled ? teal : ink.opacity(0.1)))
+
+  }
+  func selectors(_ plan: Binding<Plan>, device: Output?, enabled: Bool) -> some View {
+    HStack(spacing: 12) {
+      Button {
+        let items =
+          ["保持原输出"] + session.devices.map { "\($0.name) · \($0.info)" }
+        let ids = [""] + session.devices.map(\.id)
+        if let n = Choices.shared.pick(
+          items, selected: ids.firstIndex(of: plan.wrappedValue.output))
+        {
+          plan.output.wrappedValue = ids[n]
+        }
+      } label: {
+        menuTitle(device?.name ?? "保持原输出", "headphones")
+      }.buttonStyle(.plain)
+      Button {
+        if let n = Choices.shared.pick(
+          Mix.allCases.map(\.rawValue),
+          selected: Mix.allCases.firstIndex(of: plan.wrappedValue.mix))
+        {
+          plan.mix.wrappedValue = Mix.allCases[n]
+        }
+      } label: {
+        menuTitle(plan.wrappedValue.mix.rawValue, "speaker.wave.2")
+      }.buttonStyle(.plain).frame(width: 140).disabled(!enabled)
+    }
+
+  }
+  func volume(_ plan: Binding<Plan>, enabled: Bool) -> some View {
+    HStack {
+      Text("音量").font(.system(size: 12))
+      GeometryReader { geo in
+        let width: CGFloat = max(1, geo.size.width - 16)
+        let fill = width * CGFloat(plan.wrappedValue.gain)
+        ZStack(alignment: .leading) {
+          Capsule().fill(muted.opacity(0.2)).frame(height: 5)
+          Capsule().fill(teal).frame(width: 8 + fill, height: 5)
+          Circle().fill(.white).overlay(Circle().stroke(teal, lineWidth: 1.5)).frame(
+            width: 16, height: 16
+          ).offset(x: fill)
+        }.frame(height: 22).contentShape(Rectangle()).gesture(
+          DragGesture(minimumDistance: 0).onChanged { g in
+            if enabled && !routes.active {
+              let percentage = (Double((g.location.x - 8) / width) * 100).rounded()
+              plan.gain.wrappedValue = max(0.0, min(1.0, percentage / 100.0))
+            }
+          })
+      }.frame(height: 22).opacity(enabled ? 1 : 0.4)
+      Text("\(Int((plan.wrappedValue.gain*100).rounded()))%").font(.system(size: 12)).frame(
+        width: 38, alignment: .trailing)
+    }.foregroundColor(muted)
   }
   func menuTitle(_ text: String, _ icon: String) -> some View {
     HStack {

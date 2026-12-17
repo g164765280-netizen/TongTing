@@ -262,7 +262,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
       NSAppleEventManager.shared().currentAppleEvent?
       .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
       == keyAELaunchedAsLogInItem
-    if !launchedAtLogin && login.status != .enabled { openPanel() }
+    if !launchedAtLogin && login.status != .enabled
+      && !CommandLine.arguments.contains("--menu-only")
+    {
+      openPanel()
+    }
   }
 
   private func watch(_ busy: Bool) {
@@ -345,6 +349,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
       window = w
     }
     NSApp.activate(ignoringOtherApps: true)
+    if window?.isMiniaturized == true { window?.deminiaturize(nil) }
     window?.makeKeyAndOrderFront(nil)
   }
   func windowWillClose(_ notification: Notification) { window = nil }

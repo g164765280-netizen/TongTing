@@ -9,9 +9,10 @@ swift Icon.swift
 iconutil -c icns build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 cp Mac/Info.plist "$app/Contents/"
 for arch in arm64 x86_64; do
-  swiftc -target "$arch-apple-macosx13.0" -O Mac/Audio.swift Mac/App.swift Mac/Routes.swift Mac/RouteView.swift -o "build/mac-$arch"
+  swiftc -target "$arch-apple-macosx13.0" -Osize -whole-module-optimization -file-prefix-map "$PWD"=. Mac/Audio.swift Mac/App.swift Mac/Routes.swift Mac/RouteView.swift -o "build/mac-$arch"
 done
 lipo -create build/mac-arm64 build/mac-x86_64 -output "$app/Contents/MacOS/TongTing"
+strip -x "$app/Contents/MacOS/TongTing"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 # ICO can contain PNG images directly.
@@ -31,5 +32,5 @@ cd Windows
 go test ./...
 export GOARCH=amd64 GOOS=windows CGO_ENABLED=0
 go vet ./...
-go build -trimpath -ldflags="-H=windowsgui -s -w" -o ../dist/TongTing.exe .
+go build -buildvcs=false -trimpath -ldflags="-H=windowsgui -s -w" -o ../dist/TongTing.exe .
 cp -f "$(go env GOPATH)/pkg/mod/golang.org/x/sys@v0.38.0/LICENSE" ../dist/Go-LICENSE.txt

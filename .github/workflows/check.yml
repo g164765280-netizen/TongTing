@@ -30,7 +30,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'vet failed' }
           go test -v ./...
           if ($LASTEXITCODE) { throw 'tests failed' }
-          go build -trimpath -ldflags="-s -w -H=windowsgui" -o TongTing.exe .
+          go build -buildvcs=false -trimpath -ldflags="-s -w -H=windowsgui" -o TongTing.exe .
       - name: Check idle process and single instance
         run: |
           $app = Start-Process -FilePath .\TongTing.exe -ArgumentList '--tray' -PassThru
@@ -57,7 +57,21 @@ jobs:
           persist-credentials: false
       - name: Compile and run offline audio tests
         run: |
-          swiftc -target "$(uname -m)-apple-macosx13.0" -O Mac/{Audio,App,Routes,RouteView}.swift -o "$RUNNER_TEMP/TongTing"
+          swiftc -target "$(uname -m)-apple-macosx13.0" -Osize -whole-module-optimization Mac/{Audio,App,Routes,RouteView}.swift -o "$RUNNER_TEMP/TongTing"
           swiftc -O Mac/{Audio,Routes,AudioTests}.swift -o "$RUNNER_TEMP/AudioTests"
           "$RUNNER_TEMP/AudioTests"
           plutil -lint Mac/Info.plist
+      - name: Check menu-only launch
+        run: |
+          app="$RUNNER_TEMP/TongTing.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp Mac/Info.plist "$app/Contents/"
+          cp "$RUNNER_TEMP/TongTing" "$app/Contents/MacOS/"
+          codesign --force --sign - "$app"
+          "$app/Contents/MacOS/TongTing" --menu-only &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 3
+          ps -p "$pid" -o pid,rss,time
+          sleep 8
+          ps -p "$pid" -o pid,rss,time
