@@ -1,0 +1,8 @@
+/dist/
+/build/
+*.syso
+.DS_Store
+*.p12
+*.pfx
+*.key
+.env*
